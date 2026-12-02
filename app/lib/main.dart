@@ -1,5 +1,6 @@
 import 'package:flutter_localizations/flutter_localizations.dart';
 
+import 'commute.dart';
 import 'i18n.dart';
 import 'property_tax.dart';
 import 'saved.dart';
@@ -18,6 +19,7 @@ Future<void> main() async {
   await PlaceNotes.loadIndex();
   await Lang.load();
   await OwnedProperties.load();
+  await CommutePlace.load();
   await ShareInbox.init();
   SearchIndex.load(); // in the background; search uses the server until it arrives
   runApp(const NelaBeleApp());

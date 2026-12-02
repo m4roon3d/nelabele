@@ -27,6 +27,8 @@ DROP VIEW IF EXISTS public.api_rate;
 DROP VIEW IF EXISTS public.api_area_shape;
 DROP VIEW IF EXISTS public.api_city_trend;
 DROP VIEW IF EXISTS public.api_area;
+DROP VIEW IF EXISTS public.api_market_history;
+DROP VIEW IF EXISTS public.api_growth;
 DROP MATERIALIZED VIEW IF EXISTS nelabele.local_estimate;
 
 -- Areas for the map: name, level, a map point and boundary as GeoJSON
@@ -304,7 +306,46 @@ SELECT o.geo_area_id,
        CASE WHEN s.code = 'published' THEN o.source_ref END AS source_ref
   FROM nelabele.rate_observation o
   JOIN nelabele.source s ON s.id = o.source_id
- WHERE s.code <> 'guidance';
+ WHERE s.code <> 'guidance'
+UNION ALL
+-- quarterly points from published price series (see api_growth)
+SELECT t.geo_area_id, t.property_type::text, t.period_end, t.rate_per_sqft::double precision,
+       'trend', t.series || ' · ' || t.source_url
+  FROM nelabele.price_trend t;
+
+-- How fast prices are moving: per place and type, the latest published price
+-- series with at least 3 points over 6 months or more. annual_pct is the
+-- straight-line trend through all its points, per year, as a % of their average
+-- (steadier than first-vs-last when quarters jump about); change_pct is plain
+-- first-to-last.
+CREATE OR REPLACE VIEW public.api_growth AS
+WITH s AS (
+  SELECT t.geo_area_id, t.property_type, t.series, min(t.source_url) AS source_url,
+         count(*) AS points,
+         min(t.period_end) AS from_date, max(t.period_end) AS to_date,
+         (array_agg(t.rate_per_sqft ORDER BY t.period_end))[1]      AS from_rate,
+         (array_agg(t.rate_per_sqft ORDER BY t.period_end DESC))[1] AS to_rate,
+         regr_slope(t.rate_per_sqft, (t.period_end - date '2000-01-01') / 365.25) AS per_year,
+         avg(t.rate_per_sqft) AS mean_rate
+    FROM nelabele.price_trend t
+   GROUP BY t.geo_area_id, t.property_type, t.series
+  HAVING count(*) >= 3 AND max(t.period_end) - min(t.period_end) >= 180
+)
+SELECT DISTINCT ON (s.geo_area_id, s.property_type)
+       s.geo_area_id,
+       s.property_type::text AS property_type,
+       a.name AS area_name, a.district, p.name AS parent_name,
+       ST_Y(coalesce(a.point, a.centroid)) AS lat,
+       ST_X(coalesce(a.point, a.centroid)) AS lon,
+       s.from_date, s.from_rate::double precision AS from_rate,
+       s.to_date, s.to_rate::double precision AS to_rate,
+       round((s.to_rate / s.from_rate - 1) * 100, 1)::double precision AS change_pct,
+       round((s.per_year / s.mean_rate * 100)::numeric, 1)::double precision AS annual_pct,
+       s.points, s.series, s.source_url
+  FROM s
+  JOIN nelabele.geo_area a ON a.id = s.geo_area_id
+  LEFT JOIN nelabele.geo_area p ON p.id = a.parent_id
+ ORDER BY s.geo_area_id, s.property_type, s.to_date DESC, s.points DESC;
 
 -- Latest asking rent per place and type (₹ per sq ft per month), with its source
 CREATE OR REPLACE VIEW public.api_rent AS
@@ -330,7 +371,7 @@ BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anonymous') THEN
     GRANT USAGE ON SCHEMA public TO anonymous;
     GRANT SELECT ON public.api_area, public.api_rate, public.api_area_shape, public.api_city_trend,
-                     public.api_market_history, public.api_rent TO anonymous;
+                     public.api_market_history, public.api_rent, public.api_growth TO anonymous;
     GRANT EXECUTE ON FUNCTION public.area_at(double precision, double precision),
                               public.search_area(text),
                               public.nearby_areas(double precision, double precision, integer) TO anonymous;
@@ -344,7 +385,7 @@ BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
     GRANT USAGE ON SCHEMA public TO authenticated;
     GRANT SELECT ON public.api_area, public.api_rate, public.api_area_shape, public.api_city_trend,
-                     public.api_market_history, public.api_rent TO authenticated;
+                     public.api_market_history, public.api_rent, public.api_growth TO authenticated;
     GRANT EXECUTE ON FUNCTION public.area_at(double precision, double precision),
                               public.search_area(text),
                               public.nearby_areas(double precision, double precision, integer),

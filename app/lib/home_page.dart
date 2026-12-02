@@ -2,12 +2,15 @@ import 'dart:async';
 
 import 'api.dart';
 import 'area_sheet.dart';
+import 'budget_page.dart';
 import 'format.dart';
+import 'growth_page.dart';
 import 'i18n.dart';
 import 'location.dart';
 import 'models.dart';
 import 'search.dart';
 import 'ui.dart';
+import 'upcoming.dart';
 
 const _districts = ['Bangalore Urban', 'Bangalore Rural', 'Ramanagara', 'Tumakuru', 'Kolar', 'Chikkaballapura'];
 const _types = ['plot', 'agricultural_land', 'apartment'];
@@ -214,6 +217,28 @@ class _RatesListViewState extends State<RatesListView> {
               setState(() => _type = t);
               _load();
             },
+          ),
+          SizedBox(
+            height: 44,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              children: [
+                for (final (icon, label, page) in <(IconData, String, Widget Function())>[
+                  (Icons.savings_outlined, 'Find by budget', () => const BudgetPage()),
+                  (Icons.trending_up, 'Price growth', () => const GrowthPage()),
+                  (Icons.construction_outlined, 'Upcoming projects', () => const UpcomingPage()),
+                ])
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    child: ActionChip(
+                      avatar: Icon(icon, size: 18, color: theme.colorScheme.primary),
+                      label: Text(label),
+                      onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page())),
+                    ),
+                  ),
+              ],
+            ),
           ),
           if (_parent != null)
             Padding(
