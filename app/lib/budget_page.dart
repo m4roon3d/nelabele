@@ -308,7 +308,7 @@ class _BudgetPageState extends State<BudgetPage> {
           ], _from, (v) async {
             setState(() => _from = v);
             if (v == _From.pin) await _pickPin();
-            if (v == _From.commute && CommutePlace.current.value == null && mounted) {
+            if (v == _From.commute && CommutePlace.current.value == null && context.mounted) {
               await pickCommutePlace(context);
               if (mounted) setState(() {});
             }
