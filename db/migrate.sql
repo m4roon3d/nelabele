@@ -46,3 +46,19 @@ CREATE TABLE IF NOT EXISTS nelabele.rent_observation (
 );
 CREATE INDEX IF NOT EXISTS rent_observation_area ON nelabele.rent_observation (geo_area_id);
 ALTER TABLE nelabele.rent_observation ENABLE ROW LEVEL SECURITY;
+
+-- Price trends published as a series (e.g. Square Yards' quarterly averages for a
+-- locality), for the growth view. Kept apart from rate_observation so a quarterly
+-- series doesn't count as several separate market observations.
+CREATE TABLE IF NOT EXISTS nelabele.price_trend (
+  id               bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  geo_area_id      bigint NOT NULL REFERENCES nelabele.geo_area(id),
+  property_type    nelabele.property_type NOT NULL,
+  rate_per_sqft    numeric(10,2) NOT NULL CHECK (rate_per_sqft > 0),
+  period_end       date NOT NULL,
+  series           text NOT NULL,     -- one publisher's figure for one place, e.g. 'Square Yards quarterly … for Jayanagar'
+  source_url       text NOT NULL,
+  UNIQUE (geo_area_id, property_type, series, period_end)
+);
+CREATE INDEX IF NOT EXISTS price_trend_area ON nelabele.price_trend (geo_area_id);
+ALTER TABLE nelabele.price_trend ENABLE ROW LEVEL SECURITY;

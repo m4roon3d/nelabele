@@ -3,6 +3,7 @@ import 'package:share_plus/share_plus.dart';
 import 'add_rate_page.dart';
 import 'api.dart';
 import 'checklist_page.dart';
+import 'commute.dart';
 import 'cost_page.dart';
 import 'fair_price_page.dart';
 import 'format.dart';
@@ -15,6 +16,7 @@ import 'notes_page.dart';
 import 'saved.dart';
 import 'settings.dart';
 import 'ui.dart';
+import 'upcoming.dart';
 
 Future<void> showAreaSheet(BuildContext context, Area area) {
   return showModalBottomSheet<void>(
@@ -41,8 +43,8 @@ class _AreaDetails extends StatefulWidget {
   State<_AreaDetails> createState() => _AreaDetailsState();
 }
 
-/// Price history and typical rents for a place, fetched with the sheet.
-typedef _Extras = (Map<String, List<PricePoint>>, Map<String, Rent>);
+/// Price history, typical rents and price growth for a place, fetched with the sheet.
+typedef _Extras = (Map<String, List<PricePoint>>, Map<String, Rent>, Map<String, Growth>);
 
 class _AreaDetailsState extends State<_AreaDetails> {
   late Area _area = widget.area;
@@ -53,8 +55,13 @@ class _AreaDetailsState extends State<_AreaDetails> {
     final results = await Future.wait([
       api.marketHistory(_area.id).catchError((_) => <String, List<PricePoint>>{}),
       api.rents(_area.id).catchError((_) => <String, Rent>{}),
+      api.growthFor(_area.id).catchError((_) => <String, Growth>{}),
     ]);
-    return (results[0] as Map<String, List<PricePoint>>, results[1] as Map<String, Rent>);
+    return (
+      results[0] as Map<String, List<PricePoint>>,
+      results[1] as Map<String, Rent>,
+      results[2] as Map<String, Growth>,
+    );
   }
 
   void _share() {
@@ -145,16 +152,27 @@ class _AreaDetailsState extends State<_AreaDetails> {
             ),
           ],
         ),
-        if (area.lat != null && area.lon != null) _NearbyLine(lat: area.lat!, lon: area.lon!),
+        if (area.lat != null && area.lon != null) ...[
+          _NearbyLine(lat: area.lat!, lon: area.lon!),
+          CommuteLine(lat: area.lat!, lon: area.lon!),
+          UpcomingNearby(lat: area.lat!, lon: area.lon!),
+        ],
         const SizedBox(height: 16),
         FutureBuilder<_Extras>(
           future: _extras,
           builder: (context, snap) {
-            final (history, rents) = snap.data ?? (const <String, List<PricePoint>>{}, const <String, Rent>{});
+            final (history, rents, growth) = snap.data ??
+                (const <String, List<PricePoint>>{}, const <String, Rent>{}, const <String, Growth>{});
             return Column(
               children: [
                 for (final r in area.sortedRates)
-                  _RateCard(area: area, rate: r, history: history[r.propertyType] ?? const [], rent: rents[r.propertyType]),
+                  _RateCard(
+                    area: area,
+                    rate: r,
+                    history: history[r.propertyType] ?? const [],
+                    rent: rents[r.propertyType],
+                    growth: growth[r.propertyType],
+                  ),
               ],
             );
           },
@@ -186,12 +204,13 @@ class _AreaDetailsState extends State<_AreaDetails> {
 }
 
 class _RateCard extends StatelessWidget {
-  const _RateCard({required this.area, required this.rate, this.history = const [], this.rent});
+  const _RateCard({required this.area, required this.rate, this.history = const [], this.rent, this.growth});
 
   final Area area;
   final Rate rate;
   final List<PricePoint> history;
   final Rent? rent;
+  final Growth? growth;
 
   Widget _link(BuildContext context, IconData icon, String label, Widget Function() page) => Align(
         alignment: Alignment.centerLeft,
@@ -298,6 +317,10 @@ class _RateCard extends StatelessWidget {
             if (history.length >= 2) ...[
               const SizedBox(height: 12),
               _HistoryChart(points: history, guidance: g, type: type),
+            ],
+            if (growth != null) ...[
+              const SizedBox(height: 8),
+              GrowthLine(growth: growth!),
             ],
             if (g != null || rate.hasMarket || rate.hasEstimate) ...[
               const SizedBox(height: 8),
@@ -529,4 +552,38 @@ class _HistoryPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_HistoryPainter old) => old.points != points || old.guidance != guidance;
+}
+
+/// "▲ 12.6% in 9 months · trend about +20% a year" with where it comes from.
+class GrowthLine extends StatelessWidget {
+  const GrowthLine({super.key, required this.growth});
+
+  final Growth growth;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final g = growth;
+    final up = g.changePct >= 0;
+    final sign = g.annualPct >= 0 ? '+' : '';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          '${changeLabel(g.changePct)} ${t('in {n} months', {'n': '${g.months}'})} '
+          '(${monthYear(g.fromDate)} → ${monthYear(g.toDate)}) · '
+          '${t('trend about {pct}% a year', {'pct': '$sign${g.annualPct.toStringAsFixed(0)}'})}',
+          style: theme.textTheme.bodyMedium?.copyWith(
+            color: up ? theme.colorScheme.primary : theme.colorScheme.error,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        Text(
+          t('{source} asking prices, {n} quarterly figures. Short series jump about; treat as a rough direction.',
+              {'source': g.publisher, 'n': '${g.points}'}),
+          style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+        ),
+      ],
+    );
+  }
 }

@@ -11,6 +11,7 @@ import 'i18n.dart';
 import 'location.dart';
 import 'models.dart';
 import 'ui.dart';
+import 'upcoming.dart';
 
 const _styleLight = 'https://tiles.openfreemap.org/styles/positron';
 const _styleDark = 'https://tiles.openfreemap.org/styles/dark';
@@ -22,6 +23,10 @@ const _lineLayerId = 'areas-outline';
 const _mapTypes = ['plot', 'agricultural_land', 'apartment'];
 const _infraSourceId = 'infra';
 const _infraLayers = ['infra-ring', 'infra-ring-planned', 'infra-metro', 'infra-metro-planned', 'infra-stations', 'infra-places', 'infra-station-names'];
+const _upSourceId = 'upcoming';
+const _upLayers = ['up-area', 'up-area-line', 'up-line', 'up-stops', 'up-labels'];
+const _upColor = '#0E7C86';
+const _upColorDark = '#4FC3CC';
 const _meSourceId = 'me';
 const _meLayerId = 'me-dot';
 const _metroColor = '#7A3E9D';
@@ -32,6 +37,10 @@ const _ringColorDark = '#AAB6C4';
 
 /// Five rate bands, cheapest to priciest: field green through to deep red earth.
 const _bandColors = ['#5C8A38', '#A3B84A', '#E3A21A', '#D9774A', '#9C3F1C'];
+
+/// Growth bands, falling to rising fast: slate blue, grey, then greens.
+const _growthColors = ['#4A6FA5', '#9AA5B1', '#B5CF6B', '#6BA34A', '#2E6B2E'];
+const _growthBreaks = [-5.0, 0.0, 5.0, 15.0];
 
 class MapPage extends StatefulWidget {
   const MapPage({super.key});
@@ -52,6 +61,10 @@ class _MapPageState extends State<MapPage> {
   String? _error;
   bool _showInfra = true;
   bool _market = false; // colour by market price (real or estimated) instead of guidance
+  bool _growth = false; // colour by price growth (% a year), only places with a trend
+  Map<int, double> _growthPct = const {};
+  bool _showUpcoming = false;
+  bool _upcomingAdded = false;
   int _noData = 0;      // places with no market figure in market mode
   bool _infraAdded = false;
   bool _locating = false;
@@ -66,15 +79,25 @@ class _MapPageState extends State<MapPage> {
     try {
       // outlines are the same for every type: fetch once, alongside the first rates
       _shapes ??= _api.fetchShapes().catchError((_) => <int, Map<String, dynamic>>{});
-      final areas = _cache[type] ??= await _api.fetchMapAreas(type);
+      var areas = _cache[type] ??= await _api.fetchMapAreas(type);
+      if (_growth) {
+        final growth = await _api.growth();
+        _growthPct = {for (final g in growth) if (g.type == type) g.areaId: g.annualPct};
+        areas = [for (final a in areas) if (_growthPct.containsKey(a.id)) a];
+      }
       await _shapes;
       if (!mounted || _type != type) return;
       final rates = [for (final a in areas) if (_value(a) != null) _value(a)!]..sort();
       _noData = areas.length - rates.length;
-      _breaks = rates.isEmpty
-          ? []
-          : [for (final q in [0.2, 0.4, 0.6, 0.8]) rates[(q * (rates.length - 1)).round()]];
+      _breaks = _growth
+          ? (areas.isEmpty ? [] : _growthBreaks)
+          : rates.isEmpty
+              ? []
+              : [for (final q in [0.2, 0.4, 0.6, 0.8]) rates[(q * (rates.length - 1)).round()]];
       await _draw(areas);
+      if (_growth && areas.isEmpty && mounted) {
+        setState(() => _error = t('No price trends for {type} yet. Try Apartment.', {'type': propertyLabel(type)}));
+      }
       if (mounted) setState(() => _loading = false);
     } catch (e) {
       if (mounted) {
@@ -100,14 +123,22 @@ class _MapPageState extends State<MapPage> {
 
   /// The figure a place is coloured by: guidance, or market mid (real, else estimated).
   double? _value(Area a) {
+    if (_growth) return _growthPct[a.id];
     final r = a.rates[_type];
     if (r == null) return null;
     return _market ? r.bestMarketMid : r.guidanceRate;
   }
 
-  Future<void> _setMarket(bool market) async {
-    if (market == _market) return;
-    setState(() => _market = market);
+  /// 0 guidance, 1 market, 2 growth.
+  int get _mode => _growth ? 2 : (_market ? 1 : 0);
+
+  Future<void> _setMode(int mode) async {
+    if (mode == _mode) return;
+    setState(() {
+      _market = mode == 1;
+      _growth = mode == 2;
+      if (_growth && _type != 'apartment') _type = 'apartment';
+    });
     await _show(_type);
   }
 
@@ -117,6 +148,7 @@ class _MapPageState extends State<MapPage> {
     final shapes = await (_shapes ?? Future.value(<int, Map<String, dynamic>>{}));
     // no figure in market mode: -1, drawn grey
     Map<String, dynamic> props(Area a) => {'id': a.id, 'name': a.name, 'rate': _value(a) ?? -1};
+    final bands = _growth ? _growthColors : _bandColors;
     final geojson = {
       'type': 'FeatureCollection',
       'features': [
@@ -139,13 +171,19 @@ class _MapPageState extends State<MapPage> {
       ],
     };
     final color = _breaks.length == 4
-        ? [
-            'step', ['get', 'rate'],
-            _noDataColor, 0,
-            _bandColors[0], _breaks[0], _bandColors[1], _breaks[1], _bandColors[2],
-            _breaks[2], _bandColors[3], _breaks[3], _bandColors[4],
-          ]
-        : _bandColors[2];
+        ? _growth
+            ? [
+                'step', ['get', 'rate'],
+                bands[0], _breaks[0], bands[1], _breaks[1], bands[2],
+                _breaks[2], bands[3], _breaks[3], bands[4],
+              ]
+            : [
+                'step', ['get', 'rate'],
+                _noDataColor, 0,
+                bands[0], _breaks[0], bands[1], _breaks[1], bands[2],
+                _breaks[2], bands[3], _breaks[3], bands[4],
+              ]
+        : bands[2];
     for (final id in [_layerId, _fillLayerId, _lineLayerId]) {
       try {
         await map.removeLayer(id);
@@ -179,6 +217,7 @@ class _MapPageState extends State<MapPage> {
     await map.addGeoJsonSource(_sourceId, geojson);
     // infrastructure sits above outlines but below the dots
     if (!_infraAdded) await _addInfra();
+    if (!_upcomingAdded) await _addUpcoming();
     await map.addCircleLayer(
       _sourceId,
       _layerId,
@@ -252,6 +291,82 @@ class _MapPageState extends State<MapPage> {
     }
   }
 
+  /// Projects being built or planned (assets/upcoming.geojson), drawn once, hidden until asked for.
+  Future<void> _addUpcoming() async {
+    final map = _map;
+    if (map == null || _upcomingAdded) return;
+    _upcomingAdded = true;
+    try {
+      final up = await Upcoming.load();
+      await map.addGeoJsonSource(_upSourceId, up.geojson);
+      final c = _dark ? _upColorDark : _upColor;
+      await map.addFillLayer(
+        _upSourceId,
+        'up-area',
+        FillLayerProperties(fillColor: c, fillOpacity: 0.18),
+        filter: ['==', ['get', 'shape'], 'area'],
+      );
+      await map.addLineLayer(
+        _upSourceId,
+        'up-area-line',
+        LineLayerProperties(lineColor: c, lineWidth: 1.6, lineDasharray: const [2, 1.5]),
+        filter: ['==', ['get', 'shape'], 'area'],
+      );
+      await map.addLineLayer(
+        _upSourceId,
+        'up-line',
+        LineLayerProperties(
+          lineColor: c,
+          lineWidth: ['interpolate', ['linear'], ['zoom'], 8, 2, 14, 4.5],
+          lineDasharray: const [1.5, 1],
+          lineOpacity: 0.9,
+        ),
+        filter: ['==', ['get', 'shape'], 'line'],
+      );
+      await map.addCircleLayer(
+        _upSourceId,
+        'up-stops',
+        CircleLayerProperties(
+          circleColor: _dark ? '#161D19' : '#FFFFFF',
+          circleStrokeColor: c,
+          circleStrokeWidth: 2,
+          circleRadius: ['interpolate', ['linear'], ['zoom'], 9, 2.5, 14, 5.5],
+        ),
+        filter: ['==', ['get', 'shape'], 'stop'],
+      );
+      await map.addSymbolLayer(
+        _upSourceId,
+        'up-labels',
+        SymbolLayerProperties(
+          textField: ['get', 'name'],
+          textFont: const ['Noto Sans Regular'],
+          textSize: 11,
+          textColor: c,
+          textHaloColor: _dark ? '#161D19' : '#FFFFFF',
+          textHaloWidth: 1.4,
+          textOffset: const [0, 1.1],
+          textAnchor: 'top',
+          textOptional: true,
+        ),
+        filter: ['any', ['==', ['get', 'shape'], 'label'], ['==', ['get', 'shape'], 'stop']],
+        minzoom: 9,
+      );
+      await _setUpcomingVisible(_showUpcoming);
+    } catch (_) {
+      _upcomingAdded = false;
+    }
+  }
+
+  Future<void> _setUpcomingVisible(bool visible) async {
+    final map = _map;
+    if (map == null) return;
+    for (final id in _upLayers) {
+      try {
+        await map.setLayerVisibility(id, visible);
+      } catch (_) {}
+    }
+  }
+
   Future<void> _setInfraVisible(bool visible) async {
     final map = _map;
     if (map == null) return;
@@ -305,6 +420,19 @@ class _MapPageState extends State<MapPage> {
   Future<void> _onTap(Point<double> point, LatLng _) async {
     final map = _map;
     if (map == null) return;
+    if (_showUpcoming) {
+      final hit = await map.queryRenderedFeatures(point, ['up-line', 'up-stops', 'up-area'], null);
+      if (hit.isNotEmpty && mounted) {
+        var f = hit.first;
+        if (f is String) f = jsonDecode(f);
+        final id = ((f as Map)['properties'] as Map?)?['project'] as String?;
+        final project = id == null ? null : (await Upcoming.load()).byId(id);
+        if (project != null && mounted) {
+          await showProjectSheet(context, project);
+          return;
+        }
+      }
+    }
     final features = await map.queryRenderedFeatures(point, [_layerId, _fillLayerId], null);
     if (features.isEmpty || !mounted) return;
     var f = features.first;
@@ -323,8 +451,16 @@ class _MapPageState extends State<MapPage> {
   }
 
   String _legendLabel(int band) {
-    String fmt(double v) => headline(_type, v);
     if (_breaks.length != 4) return '';
+    if (_growth) {
+      String p(double v) => '${v > 0 ? '+' : ''}${v.toStringAsFixed(0)}%';
+      return switch (band) {
+        0 => t('falling over {pct} a year', {'pct': '${_breaks[0].abs().toStringAsFixed(0)}%'}),
+        4 => t('rising over {pct} a year', {'pct': p(_breaks[3])}),
+        _ => '${p(_breaks[band - 1])} – ${p(_breaks[band])}',
+      };
+    }
+    String fmt(double v) => headline(_type, v);
     return switch (band) {
       0 => t('under {rate}', {'rate': fmt(_breaks[0])}),
       4 => t('over {rate}', {'rate': fmt(_breaks[3])}),
@@ -353,9 +489,11 @@ class _MapPageState extends State<MapPage> {
             _map = c;
             _styleReady = false;
             _infraAdded = false;
+            _upcomingAdded = false;
           },
           onStyleLoadedCallback: () {
             _styleReady = true;
+            _upcomingAdded = false;
             _show(_type);
           },
           onMapClick: _onTap,
@@ -370,16 +508,30 @@ class _MapPageState extends State<MapPage> {
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 12),
               children: [
-                for (final t in _mapTypes)
+                for (final ty in _mapTypes)
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 4),
                     child: ChoiceChip(
-                      label: Text(propertyLabel(t)),
-                      selected: _type == t,
-                      onSelected: (_) => _show(t),
+                      label: Text(propertyLabel(ty)),
+                      selected: _type == ty,
+                      onSelected: (_) => _show(ty),
                       backgroundColor: scheme.surfaceContainerLow,
                     ),
                   ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: FilterChip(
+                    avatar: const Icon(Icons.construction_outlined, size: 18),
+                    label: const Text('Upcoming'),
+                    selected: _showUpcoming,
+                    showCheckmark: false,
+                    onSelected: (on) {
+                      setState(() => _showUpcoming = on);
+                      _setUpcomingVisible(on);
+                    },
+                    backgroundColor: scheme.surfaceContainerLow,
+                  ),
+                ),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 4),
                   child: FilterChip(
@@ -401,18 +553,19 @@ class _MapPageState extends State<MapPage> {
         Positioned(
           top: 54,
           left: 16,
-          child: SegmentedButton<bool>(
+          child: SegmentedButton<int>(
             style: SegmentedButton.styleFrom(
               visualDensity: VisualDensity.compact,
               backgroundColor: scheme.surfaceContainerLow,
             ),
             showSelectedIcon: false,
             segments: const [
-              ButtonSegment(value: false, label: Text('Guidance')),
-              ButtonSegment(value: true, label: Text('Market')),
+              ButtonSegment(value: 0, label: Text('Guidance')),
+              ButtonSegment(value: 1, label: Text('Market')),
+              ButtonSegment(value: 2, label: Text('Growth')),
             ],
-            selected: {_market},
-            onSelectionChanged: (v) => _setMarket(v.first),
+            selected: {_mode},
+            onSelectionChanged: (v) => _setMode(v.first),
           ),
         ),
         if (_loading) const Positioned(top: 100, left: 0, right: 0, child: Center(child: CircularProgressIndicator())),
@@ -461,9 +614,12 @@ class _MapPageState extends State<MapPage> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      '${propertyLabel(_type)} · ${_market ? t('market (incl. estimates)') : t('guidance value')}',
+                      '${propertyLabel(_type)} · ${_growth ? t('price trend, % a year') : _market ? t('market (incl. estimates)') : t('guidance value')}',
                       style: theme.textTheme.labelMedium,
                     ),
+                    if (_growth)
+                      Text('Only places with a published quarterly trend',
+                          style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
                     const SizedBox(height: 6),
                     if (_showInfra) ...[
                       const SizedBox(height: 2),
@@ -471,6 +627,15 @@ class _MapPageState extends State<MapPage> {
                       _LineKey(color: dark ? _ringColorDark : _ringColor, label: 'Ring roads', dashedLabel: 'planned'),
                       const SizedBox(height: 4),
                     ],
+                    if (_showUpcoming)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          Container(width: 16, height: 3, color: _hex(dark ? _upColorDark : _upColor)),
+                          const SizedBox(width: 6),
+                          Text('Upcoming: tap a line or area', style: theme.textTheme.bodySmall),
+                        ]),
+                      ),
                     if (_market && _noData > 0)
                       Padding(
                         padding: const EdgeInsets.only(bottom: 2),
@@ -494,7 +659,7 @@ class _MapPageState extends State<MapPage> {
                               width: 12,
                               height: 12,
                               decoration: BoxDecoration(
-                                color: Color(int.parse('FF${_bandColors[b].substring(1)}', radix: 16)),
+                                color: _hex((_growth ? _growthColors : _bandColors)[b]),
                                 shape: BoxShape.circle,
                               ),
                             ),

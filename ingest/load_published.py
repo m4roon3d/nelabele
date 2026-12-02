@@ -1,5 +1,6 @@
 """Load market prices quoted in published reports (data/market/published.csv),
-and asking rents (data/market/rents.csv, beside it) for rental yields.
+asking rents (data/market/rents.csv, beside it) for rental yields, and published
+price series (data/market/trend.csv, beside it) for the growth view.
 
 Each row names a place by its gazette name and taluk/zone, so it lands on the
 same area as the guidance value. The whole file replaces the previous load
@@ -90,11 +91,31 @@ def main(path: str) -> None:
                      r["source_url"], r["report"]),
                 )
                 rents += 1
+        trends = 0
+        trend_path = os.path.join(os.path.dirname(path), "trend.csv")
+        if os.path.exists(trend_path):
+            cur.execute("DELETE FROM nelabele.price_trend")
+            for r in csv.DictReader(open(trend_path, encoding="utf-8")):
+                area = find_area(r)
+                if area is None:
+                    continue
+                if r["unit"] != "sqft":
+                    sys.exit(f"trend.csv: unit must be sqft ({r['label']} {r['period_end']})")
+                cur.execute(
+                    """INSERT INTO nelabele.price_trend
+                         (geo_area_id, property_type, rate_per_sqft, period_end, series, source_url)
+                       VALUES (%s, %s::nelabele.property_type, %s, %s::date, %s, %s)
+                       ON CONFLICT (geo_area_id, property_type, series, period_end)
+                       DO UPDATE SET rate_per_sqft = excluded.rate_per_sqft""",
+                    (area, r["property_type"], r["rate"], r["period_end"], r["series"], r["source_url"]),
+                )
+                trends += 1
         cur.execute("REFRESH MATERIALIZED VIEW nelabele.rate_summary")
         cur.execute("REFRESH MATERIALIZED VIEW nelabele.local_estimate")
         conn.commit()
     print(f"Loaded {loaded} published prices")
     print(f"Loaded {rents} asking rents")
+    print(f"Loaded {trends} trend points")
     for m in missing:
         print(f"::warning::Not matched: {m}")
 

@@ -1,6 +1,7 @@
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'bulk_import_page.dart';
+import 'commute.dart';
 import 'i18n.dart';
 import 'listing_import_page.dart';
 import 'ui.dart';
@@ -126,6 +127,38 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
             const SizedBox(height: 4),
             Text(t('Place names stay as in the government records.'), style: muted),
+            const SizedBox(height: 28),
+            Text('Daily commute', style: theme.textTheme.titleMedium),
+            const SizedBox(height: 4),
+            Text(
+              'Where you travel to every day. Place cards and the budget finder show the drive time to it.',
+              style: muted,
+            ),
+            const SizedBox(height: 8),
+            ValueListenableBuilder<CommutePlace?>(
+              valueListenable: CommutePlace.current,
+              builder: (context, place, _) => Card.outlined(
+                child: ListTile(
+                  leading: const Icon(Icons.work_outline),
+                  title: Text(place?.name ?? t('Not set')),
+                  subtitle: place == null
+                      ? null
+                      : Text('${place.lat.toStringAsFixed(4)}, ${place.lon.toStringAsFixed(4)}'),
+                  trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                    TextButton(
+                      onPressed: () => pickCommutePlace(context),
+                      child: Text(place == null ? 'Set' : 'Change'),
+                    ),
+                    if (place != null)
+                      IconButton(
+                        tooltip: t('Remove'),
+                        icon: const Icon(Icons.close),
+                        onPressed: () => CommutePlace.save(null),
+                      ),
+                  ]),
+                ),
+              ),
+            ),
             const SizedBox(height: 28),
             Text('Editor key', style: theme.textTheme.titleMedium),
             const SizedBox(height: 4),

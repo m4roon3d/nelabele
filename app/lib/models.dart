@@ -242,3 +242,71 @@ class Rent {
         url: j['source_url'] as String,
       );
 }
+
+/// How fast a place's prices are moving, from a published quarterly series.
+class Growth {
+  Growth({
+    required this.areaId,
+    required this.type,
+    required this.areaName,
+    required this.district,
+    required this.parentName,
+    required this.lat,
+    required this.lon,
+    required this.fromDate,
+    required this.fromRate,
+    required this.toDate,
+    required this.toRate,
+    required this.changePct,
+    required this.annualPct,
+    required this.points,
+    required this.series,
+    required this.sourceUrl,
+  });
+
+  final int areaId;
+  final String type;
+  final String areaName;
+  final String district;
+  final String? parentName;
+  final double? lat;
+  final double? lon;
+  final DateTime fromDate;
+  final double fromRate;
+  final DateTime toDate;
+  final double toRate;
+
+  /// First to last, %.
+  final double changePct;
+
+  /// Straight-line trend through every point, % a year.
+  final double annualPct;
+  final int points;
+  final String series;
+  final String sourceUrl;
+
+  /// Months between the first and last figure.
+  int get months => ((toDate.difference(fromDate).inDays) / 30.4).round();
+
+  /// Who published the series, e.g. "Square Yards".
+  String get publisher => series.split(' quarterly').first;
+
+  factory Growth.fromJson(Map<String, dynamic> j) => Growth(
+        areaId: (j['geo_area_id'] as num).toInt(),
+        type: j['property_type'] as String,
+        areaName: j['area_name'] as String,
+        district: j['district'] as String,
+        parentName: j['parent_name'] as String?,
+        lat: _num(j['lat']),
+        lon: _num(j['lon']),
+        fromDate: DateTime.parse(j['from_date'] as String),
+        fromRate: (j['from_rate'] as num).toDouble(),
+        toDate: DateTime.parse(j['to_date'] as String),
+        toRate: (j['to_rate'] as num).toDouble(),
+        changePct: (j['change_pct'] as num).toDouble(),
+        annualPct: (j['annual_pct'] as num).toDouble(),
+        points: (j['points'] as num).toInt(),
+        series: j['series'] as String,
+        sourceUrl: j['source_url'] as String,
+      );
+}

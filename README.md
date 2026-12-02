@@ -27,6 +27,8 @@ db/api.sql               read-only views and lookups the Data API exposes
 ingest/                  guidance value extract, parse and load scripts
 data/guidance/           parsed guidance values, ready to load
 data/market/published.csv market prices from reports and listings, with sources
+data/market/trend.csv    quarterly price series per locality, for the growth view
+ingest/upcoming.py       builds app/assets/upcoming.geojson (metro, rail, PRR, townships)
 data/geo/                map points and village boundaries
 ```
 

@@ -190,8 +190,38 @@ class NelaBeleApi {
     return _trend;
   }
 
-  /// Every area on the map that has a rate of [type], fetched in pages.
-  Future<List<Area>> fetchMapAreas(String type) async {
+  static final Map<String, Future<List<Area>>> _mapAreas = {};
+
+  /// Every area on the map that has a rate of [type], fetched in pages and
+  /// kept for the session (the map and the budget finder share it).
+  Future<List<Area>> fetchMapAreas(String type) {
+    final cached = _mapAreas[type];
+    if (cached != null) return cached;
+    final f = _fetchMapAreas(type);
+    _mapAreas[type] = f;
+    f.catchError((Object _) {
+      _mapAreas.remove(type);
+      return <Area>[];
+    });
+    return f;
+  }
+
+  static List<Growth>? _growth;
+
+  /// Price growth for every place that has a published quarterly series.
+  Future<List<Growth>> growth() async {
+    if (_growth != null) return _growth!;
+    final rows = await _get('api_growth', {'order': 'annual_pct.desc', 'limit': '2000'});
+    return _growth = [for (final r in rows.cast<Map<String, dynamic>>()) Growth.fromJson(r)];
+  }
+
+  /// Price growth for one place, by property type.
+  Future<Map<String, Growth>> growthFor(int areaId) async {
+    final all = await growth();
+    return {for (final g in all) if (g.areaId == areaId) g.type: g};
+  }
+
+  Future<List<Area>> _fetchMapAreas(String type) async {
     const page = 1000;
     final rows = <dynamic>[];
     for (var offset = 0;; offset += page) {
